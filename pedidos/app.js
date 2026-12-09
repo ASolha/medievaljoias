@@ -48,15 +48,15 @@
     if (vals.every((v) => v === vals[0])) return vals[0] || '';
     return t.aneis.map((a, i) => `${abrev(a)} ${vals[i]}`).join(' / ').slice(0, 60);
   }
-  // Aros que a Medieval trabalha: sem pedra 10 a 35, com pedra 10 a 25 (só números inteiros)
-  const ARO_MIN = 10, ARO_MAX = 35, ARO_MAX_PEDRA = 25;
+  // Aros que a Medieval trabalha: sem pedra 10 a 35, com pedra 10 a 26 (só números inteiros)
+  const ARO_MIN = 10, ARO_MAX = 35, ARO_MAX_PEDRA = 26;
   const faixaAro = (a) => (a.w === 'Fem.' && a.pedra ? [ARO_MIN, ARO_MAX_PEDRA] : [ARO_MIN, ARO_MAX]);
   function erroAro(a, v) {
     if (v == null || v === '') return '';
     const [min, max] = faixaAro(a);
     const pedra = a.w === 'Fem.' && a.pedra;
     if (!Number.isInteger(v)) return `Use um aro inteiro (ex.: 16). Trabalhamos com aros de ${min} a ${max}${pedra ? ' para aliança com pedra' : ''}.`;
-    if (v < min || v > max) return `O aro ${v} não é fornecido. Trabalhamos com aros de ${min} a ${max}${pedra ? ' para aliança com pedra' : ' (com pedra, de 10 a 25)'}.`;
+    if (v < min || v > max) return `O aro ${v} não é fornecido. Trabalhamos com aros de ${min} a ${max}${pedra ? ' para aliança com pedra' : ` (com pedra, de ${ARO_MIN} a ${ARO_MAX_PEDRA})`}.`;
     return '';
   }
   function msgsAro(a, comNovo) {

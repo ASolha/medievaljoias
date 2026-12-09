@@ -641,7 +641,7 @@
         <section class="card" style="display:grid;gap:14px"><h2>O que você enviou</h2><dl class="dl">${dl}</dl>${tabelaAneisUI(t)}</section>
         <section class="card track"><h2>Acompanhamento</h2><ol class="timeline">${linha}</ol>
           ${t.divergencia ? `<div class="note warn"><b>Diferença do que foi descrito</b><span>${esc(t.divergencia)}</span></div>` : ''}
-          ${t.nota ? `<div class="note"><b>O que a Medieval fez</b><span>${esc(t.nota)}</span></div>` : (t.status === 'enviada' ? '<span class="hint">A Medieval ainda não recebeu esta troca.</span>' : '<span class="hint">A Medieval está cuidando desta troca.</span>')}
+          ${t.nota ? `<div class="note"><b>O que a Medieval fez</b><span>${esc(t.nota)}</span></div>` : (t.status === 'enviada' ? '<span class="hint">A Medieval ainda não recebeu esta troca.</span>' : pronta(t.status) ? '<span class="hint">Pronta e enviada de volta.</span>' : '<span class="hint">A Medieval está cuidando desta troca.</span>')}
         </section>
       </div>
     </section>`;
@@ -675,13 +675,14 @@
     const nomeL = db.equipe ? nomeCliente(l.clienteId) : nome;
     return `<section class="page">
       <button class="link back print-hide" data-act="lote" data-cod="${l.codigo}" id="i-voltar">← Pacote ${l.codigo}</button>
-      ${ui.recemFechado ? `<div class="flash print-hide" role="status"><div><b>Pacote ${l.codigo} fechado.</b> Imprima a folha de resumo para ir dentro do pacote${pend ? ` e os ${plural(pend, 'canhoto que ainda falta', 'canhotos que ainda faltam')}` : ''}. Corte nas linhas tracejadas e grampeie cada tira na sua aliança.</div></div>` : ''}
-      <div class="page-head print-hide"><div><h1>Imprimir pacote ${codHTML(l.codigo)}</h1><span class="muted">Folha de resumo + canhotos · tiras de 6 cm</span></div>
+      ${ui.recemFechado ? `<div class="flash print-hide" role="status"><div><b>Pacote ${l.codigo} fechado.</b> Imprima a folha de resumo para ir dentro do pacote${pend ? ` e os ${plural(pend, 'canhoto que ainda falta', 'canhotos que ainda faltam')}. Corte nas linhas tracejadas e grampeie cada tira na sua aliança.` : '. Os canhotos já foram impressos, então sai só a folha.'}</div></div>` : ''}
+      <div class="page-head print-hide"><div><h1>Imprimir pacote ${codHTML(l.codigo)}</h1><span class="muted">${p.filtro === 'resumo' ? 'Só a folha de resumo · os canhotos já foram impressos' : 'Folha de resumo + canhotos · tiras de 6 cm'}</span></div>
         <button class="btn accent" data-act="imprimir-ja" id="i-imprimir">Imprimir</button></div>
       <div class="field print-hide"><span id="lbl-filtro">Canhotos que entram</span>
         <div class="seg" role="radiogroup" aria-labelledby="lbl-filtro">
-          <label><input type="radio" name="filtro" id="filtro-todas" value="todas" data-change="filtro"${p.filtro === 'todas' ? ' checked' : ''}>Todas (${l.itens.length})</label>
-          <label><input type="radio" name="filtro" id="filtro-pend" value="pendentes" data-change="filtro"${p.filtro === 'pendentes' ? ' checked' : ''}>Só as que faltam (${pend})</label>
+          <label><input type="radio" name="filtro" id="filtro-resumo" value="resumo" data-change="filtro"${p.filtro === 'resumo' ? ' checked' : ''}>Nenhum, só a folha</label>
+          ${pend ? `<label><input type="radio" name="filtro" id="filtro-pend" value="pendentes" data-change="filtro"${p.filtro === 'pendentes' ? ' checked' : ''}>Só os que faltam (${pend})</label>` : ''}
+          <label><input type="radio" name="filtro" id="filtro-todas" value="todas" data-change="filtro"${p.filtro === 'todas' ? ' checked' : ''}>Todos (${l.itens.length})</label>
         </div></div>
       <div class="sheets">${pFolhas({ itens: itens.map((t) => ({ ...t, clienteNome: nomeL })), lote: l, titulo: `Pacote ${l.codigo}`, nome: nomeL })}</div>
     </section>`;
@@ -860,7 +861,7 @@
       await recarregar();
       const l = db.lotes.find((x) => x.id === lote.id);
       const pend = l.itens.filter(precisaImprimir);
-      ir('imprimir', { recemFechado: true, print: { tipo: 'pacote', lote: l.codigo, filtro: pend.length ? 'pendentes' : 'todas', ids: (pend.length ? pend : l.itens).map((t) => t.id) } });
+      ir('imprimir', { recemFechado: true, print: { tipo: 'pacote', lote: l.codigo, filtro: pend.length ? 'pendentes' : 'resumo', ids: pend.map((t) => t.id) } });
     } catch (err) {
       erroFlash(err);
     }
@@ -1091,7 +1092,7 @@
     if (!kind) return;
     if (kind === 'filtro') {
       const l = db.lotes.find((x) => x.codigo === ui.print.lote);
-      const lista = el.value === 'pendentes' ? l.itens.filter(precisaImprimir) : l.itens;
+      const lista = el.value === 'resumo' ? [] : el.value === 'pendentes' ? l.itens.filter(precisaImprimir) : l.itens;
       ui.print = { ...ui.print, filtro: el.value, ids: lista.map((t) => t.id) };
       ui.flash = null;
       render(true);

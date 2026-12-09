@@ -95,6 +95,17 @@
   const temGrav = (t) => GRAV.some((k) => t.tipos.includes(k));
   const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
   const totalAl = (itens) => itens.reduce((s, t) => s + t.aneis.length, 0);
+  // Código na tela: o "TR-" fica apagado; a busca aceita só os números
+  const codHTML = (c) => `<span class="cod"><span class="tr">TR-</span>${esc(String(c || '').replace(/^TR-/i, ''))}</span>`;
+  const codPacote = (n) => `TR-${String(n).padStart(4, '0')}`;
+  function lerCodigo(txt) {
+    const nums = String(txt || '').match(/\d+/g);
+    if (!nums) return null;
+    if (nums.length >= 2) return { pac: Number(nums[0]), n: Number(nums[1]) };
+    const s = nums[0];
+    if (s.length >= 5) return { pac: Number(s.slice(0, -2)), n: Number(s.slice(-2)) };
+    return { pac: Number(s), n: null };
+  }
   const pacoteDe = (codigo) => (codigo || '').split('-').slice(0, 2).join('-');
   const nomeSeguro = (n) => String(n || 'arquivo').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.-]+/g, '-').slice(-60);
   function msgErro(e) {
@@ -317,11 +328,23 @@
     return { t: 'Alterada depois de impressa · imprima de novo', k: 'warn' };
   }
   const precisaImprimir = (t) => t.impressaVersao !== t.versao;
+  const pronta = (x) => x === 'devolvida' || x === 'concluida' || x === 'cancelada';
   function loteStatus(l) {
     const s = l.itens.map((i) => i.status);
-    if (l.status === 'devolvido' || (s.length && s.every((x) => x === 'devolvida' || x === 'concluida' || x === 'cancelada'))) return { t: 'Finalizado', k: 'ok' };
-    if (s.some((x) => x !== 'enviada')) return { t: 'Em andamento', k: 'warn' };
-    return { t: 'Aguardando a Medieval receber', k: 'info' };
+    if (l.status === 'devolvido' || (s.length && s.every(pronta))) return { t: 'Tudo pronto', k: 'ok' };
+    if (s.some((x) => x !== 'enviada')) return { t: `${s.filter(pronta).length} de ${s.length} prontas`, k: 'warn' };
+    return { t: 'A caminho da Medieval', k: 'info' };
+  }
+  // situação do canhoto no pacote aberto
+  function canhotoSt(t) {
+    if (t.impressaVersao == null) return { t: 'Falta imprimir', k: 'warn' };
+    if (t.impressaVersao === t.versao) return { t: 'Impresso', k: 'ok' };
+    return { t: 'Imprimir de novo', k: 'warn' };
+  }
+  function oQue(t) {
+    const tipos = ordenar(t.tipos).map((k) => TIPOS[k]).join(', ');
+    const aros = t.tipos.includes('troca_aro') ? ` (${t.aneis.map((a) => `${a.w === 'Masc.' ? 'M' : 'F'} ${a.de ?? '?'}→${a.para ?? '?'}`).join(', ')})` : '';
+    return `${t.peca} · ${tipos}${aros}`;
   }
   const tagsHTML = (t) => `<span class="tag">${esc(t.peca)}</span>` + ordenar(t.tipos).map((k) => `<span class="tag">${esc(TIPOS[k])}</span>`).join('');
   const textoUI = (texto) => esc(texto).split('\n').join('<span class="ret" title="quebra de linha na gravação">↵</span>');
@@ -348,15 +371,16 @@
     }).join('')}</tbody></table></div>`;
   }
 
+  const ICONE_CASA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>';
   function headerHTML() {
     const n = db.draft.itens.length;
     const emAberto = ui.view === 'aberto' || (ui.view === 'form' && !ui.editLote) || (ui.view === 'imprimir' && ui.print?.origem === 'aberto');
     const nome = db.cliente?.nome || usuarioDe(db.user?.email) || '';
     return `<header class="top"><div class="wrap gutter top-in">
-      <div class="brand"><span class="mark">Medieval Joias</span><span class="sub">Trocas</span></div>
+      <div class="brand" data-act="${db.cliente ? 'go-aberto' : 'go-pacotes'}" role="link" title="Voltar ao início"><span class="mark">Medieval Joias</span><span class="sub">Trocas</span></div>
       <nav class="tabs" aria-label="Áreas">
-        ${db.cliente ? `<button class="tab${emAberto ? ' on' : ''}" data-act="go-aberto" id="tab-aberto">Pacote aberto <span class="count">${n}</span></button>` : ''}
-        <button class="tab${!emAberto ? ' on' : ''}" data-act="go-pacotes" id="tab-pacotes">Pacotes enviados</button>
+        ${db.cliente ? `<button class="tab${emAberto ? ' on' : ''}" data-act="go-aberto" id="tab-aberto">${ICONE_CASA}Início <span class="count" title="Trocas no pacote aberto">${n}</span></button>` : ''}
+        <button class="tab${!emAberto ? ' on' : ''}" data-act="go-pacotes" id="tab-pacotes">Enviados</button>
       </nav>
       <div class="user">${db.equipe ? '<span class="proto">Equipe</span>' : ''}<span>${esc(nome)}</span><button class="link" data-act="trocar-senha" id="btn-senha">Trocar senha</button><button class="link" data-act="logout" id="btn-sair">Sair</button></div>
     </div></header>`;
@@ -395,39 +419,43 @@
     </form></main>`;
   }
 
-  function trocaCardHTML(t) {
-    return `<article class="card troca-card">
-      <div class="tc-top">
-        <div class="tc-main">
-          <div class="tc-line"><span class="tc-code">${t.codigo}</span>${pill(impressao(t))}</div>
-          <div class="tc-ref">${esc(t.ref)}</div>
-          <div class="tc-tags">${tagsHTML(t)}</div>
-        </div>
-        <div class="tc-actions">
-          <button class="btn sm${precisaImprimir(t) ? '' : ' ghost'}" data-act="imprimir-troca" data-cod="${t.codigo}" id="im-${t.codigo}">Imprimir</button>
-          <button class="btn sm ghost" data-act="editar" data-cod="${t.codigo}" id="ed-${t.codigo}">Editar</button>
-          <button class="btn sm ghost danger" data-act="excluir" data-cod="${t.codigo}" id="ex-${t.codigo}">Excluir</button>
-        </div>
-      </div>
-      <div class="tc-body">${t.modeloPorAlianca ? '' : (t.tipos.includes('troca_modelo') ? `<div>Modelo <b>${esc(t.modelo)}</b> → <b>${esc(t.modeloNovo)}</b></div>` : `<div>Modelo <b>${esc(t.modelo)}</b></div>`)}${resumoAneisUI(t)}${t.tipos.includes('defeito') ? `<div>Defeito: ${esc(t.defeito)}</div>` : ''}</div>
-    </article>`;
+  function trocaLinhaHTML(t) {
+    const c = canhotoSt(t);
+    return `<div class="row">
+      ${codHTML(t.codigo)}
+      <span class="row-ref" title="${esc(t.ref)}">${esc(t.ref)}</span>
+      <span class="row-what" title="${esc(oQue(t))}">${esc(oQue(t))}</span>
+      <span class="st ${c.k}">${c.t}</span>
+      <span class="row-acts">
+        <button class="link${precisaImprimir(t) ? ' strong' : ''}" data-act="imprimir-troca" data-cod="${t.codigo}" id="im-${t.codigo}">Imprimir</button>
+        <button class="link" data-act="editar" data-cod="${t.codigo}" id="ed-${t.codigo}">Editar</button>
+        <button class="link danger" data-act="excluir" data-cod="${t.codigo}" id="ex-${t.codigo}">Excluir</button>
+      </span>
+    </div>`;
   }
   function abertoHTML() {
     const itens = db.draft.itens;
     const pend = itens.filter(precisaImprimir).length;
     const cod = db.draft.lote?.codigo;
+    const passo = !itens.length ? 1 : pend ? 2 : 3;
     return `<section class="page">
       <div class="page-head">
-        <div><h1>Pacote aberto${cod ? ` <span class="mono" style="font-size:18px;color:var(--muted)">${cod}</span>` : ''}</h1>
-          <span class="muted">${plural(itens.length, 'troca', 'trocas')} · ${plural(totalAl(itens), 'aliança', 'alianças')} · fica salvo e você pode continuar outro dia</span></div>
-        <button class="btn primary" data-act="nova" id="btn-nova">+ Adicionar troca</button>
+        <div><h1>Pacote atual${cod ? ` ${codHTML(cod)}` : ''}</h1>
+          <span class="muted">${plural(itens.length, 'troca', 'trocas')} · ${plural(totalAl(itens), 'aliança', 'alianças')} · fica salvo, pode continuar outro dia</span></div>
+        <button class="btn primary" data-act="nova" id="btn-nova"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nova troca</button>
       </div>
-      <span class="hint">Cada troca pode ser impressa sozinha assim que for salva. Se você alterar uma troca já impressa, imprima só ela de novo.</span>
-      ${itens.length ? `<div class="list">${itens.map(trocaCardHTML).join('')}</div>`
-        : '<div class="card empty"><strong>Nenhuma troca no pacote ainda</strong>Toque em “Adicionar troca” para começar. Você pode ir juntando as trocas durante a semana.</div>'}
-      <div class="close-bar">
-        <div><strong>Pronto para mandar?</strong><span class="muted">Ao fechar, o pacote vai para a Medieval e sai a folha de resumo${pend ? `, junto com ${plural(pend, 'canhoto que falta', 'canhotos que faltam')} imprimir` : ''}.</span></div>
-        <button class="btn accent" data-act="fechar" id="btn-fechar" ${itens.length ? '' : 'disabled'}>Fechar pacote</button>
+      <div class="how" aria-label="Como funciona">
+        <div><span class="n${passo > 1 ? ' ok' : ''}">${passo > 1 ? '✓' : 1}</span><div><b>Cadastre as trocas</b><span>Vá juntando durante a semana.</span></div></div>
+        <div><span class="n${passo > 2 ? ' ok' : ''}">${passo > 2 ? '✓' : 2}</span><div><b>Imprima e prenda o canhoto</b><span>Um em cada aliança.${pend ? ` Faltam ${pend}.` : itens.length ? ' Todos impressos.' : ''}</span></div></div>
+        <div><span class="n">3</span><div><b>Feche e envie o pacote</b><span>Sai a folha de resumo para ir junto.</span></div></div>
+      </div>
+      ${itens.length ? `<div class="list">
+          <div class="colhead"><span>Código</span><span>Referência</span><span>O que pede</span><span>Canhoto</span><span></span></div>
+          ${itens.map(trocaLinhaHTML).join('')}</div>`
+        : '<div class="list empty"><strong>Nenhuma troca neste pacote ainda</strong>Clique em “Nova troca” para começar. Você pode ir juntando as trocas durante a semana.</div>'}
+      <div class="send">
+        <div class="grow"><b>Pronto para enviar?</b><span class="muted">${itens.length ? `Ao fechar, o pacote vai para a Medieval e sai a folha de resumo${pend ? `, junto com ${plural(pend, 'canhoto que falta', 'canhotos que faltam')} imprimir` : ''}.` : 'Cadastre pelo menos uma troca.'}</span></div>
+        <button class="btn" data-act="fechar" id="btn-fechar" ${itens.length ? '' : 'disabled'}>Fechar pacote</button>
       </div>
     </section>`;
   }
@@ -442,8 +470,7 @@
     const id = `f-a${i}-${g.local}`;
     const escolhida = g.outra ? 'Outra' : g.fonte;
     return `<div class="grav-box">
-      <div class="grav-title">Gravação ${g.local.toLowerCase()}</div>
-      <div class="field"><label for="${id}-texto" style="font-size:13px;font-weight:600">Texto da gravação</label>
+      <div class="field"><label for="${id}-texto" class="grav-title">Gravação ${g.local.toLowerCase()}</label>
         <textarea id="${id}-texto" class="${inv(`${id}-texto`)}" rows="2" maxlength="200" data-bind="aneis.${i}.gravs.${g.local}.texto" placeholder="Exatamente como deve ser gravado">${esc(g.texto)}</textarea>
         <div class="sym-row"><span>Inserir:</span>${SIMBOLOS.map((s) => `<button type="button" class="sym" data-act="sym" data-target="${id}-texto" data-c="${s.c}" id="${id}-sym-${s.c.codePointAt(0)}"><b aria-hidden="true">${s.c}</b>${s.t}</button>`).join('')}</div>
         <em class="hint" id="${id}-cnt">${contador(g.texto)}</em></div>
@@ -458,7 +485,7 @@
             ${x.enviando ? '' : `<button type="button" class="link" data-act="anexo-remover" data-i="${i}" data-local="${g.local}" data-id="${esc(x.id)}">Remover</button>`}
           </div>`).join('')}</div>` : ''}
         ${(g.anexos || []).length < MAX_ANEXOS ? `<label class="btn sm file-btn" style="justify-self:start" for="${id}-anexo">Anexar foto ou desenho<input type="file" id="${id}-anexo" accept="image/*,application/pdf" multiple data-change="anexo" data-i="${i}" data-local="${g.local}"></label>` : ''}
-        <em class="hint">Para quando a gravação for um desenho ou símbolo que precisa ser vetorizado. Até ${MAX_ANEXOS} arquivos (foto, imagem ou PDF, até 10 MB cada).</em>
+        <em class="hint">Desenho ou símbolo para vetorizar. Até ${MAX_ANEXOS} arquivos (foto, imagem ou PDF, até 10 MB cada).</em>
       </div>
     </div>`;
   }
@@ -469,102 +496,101 @@
   }
   function anelFormHTML(a, i, f) {
     const has = (k) => f.tipos.includes(k);
-    const titulo = f.aneis.length > 1 ? `Aliança ${i + 1}` : 'Aliança';
-    return `<div class="anel">
-      <div class="anel-title">${titulo}</div>
-      <div class="anel-grid">
-        <div class="field f-w"><span id="f-a${i}-lw">De quem é</span>
-          <div class="seg" role="radiogroup" aria-labelledby="f-a${i}-lw">
-            <label><input type="radio" name="f-a${i}-w" id="f-a${i}-w-f" value="Fem." data-change="anel-w" data-i="${i}"${a.w === 'Fem.' ? ' checked' : ''}>Feminina</label>
-            <label><input type="radio" name="f-a${i}-w" id="f-a${i}-w-m" value="Masc." data-change="anel-w" data-i="${i}"${a.w === 'Masc.' ? ' checked' : ''}>Masculina</label>
-          </div></div>
+    return `<section class="card al-col">
+      <div class="al-h">
+        <div class="seg" role="radiogroup" aria-label="Aliança ${i + 1}: feminina ou masculina">
+          <label><input type="radio" name="f-a${i}-w" id="f-a${i}-w-f" value="Fem." data-change="anel-w" data-i="${i}"${a.w === 'Fem.' ? ' checked' : ''}>Feminina</label>
+          <label><input type="radio" name="f-a${i}-w" id="f-a${i}-w-m" value="Masc." data-change="anel-w" data-i="${i}"${a.w === 'Masc.' ? ' checked' : ''}>Masculina</label>
+        </div>
+        <span class="hint">${f.aneis.length > 1 ? `aliança ${i + 1} de ${f.aneis.length}` : 'avulsa'}</span>
+      </div>
+      <div class="al-aros">
         <label class="field" for="f-a${i}-de"><span>Aro atual</span><input id="f-a${i}-de" class="${inv(`f-a${i}-de`)}${erroAro(a, a.de) ? ' is-invalid' : ''}" type="text" inputmode="numeric" maxlength="4" autocomplete="off" data-bind="aneis.${i}.de" value="${a.de ?? ''}"></label>
         ${has('troca_aro') ? `<label class="field" for="f-a${i}-para"><span>Aro novo <em>(igual = mantém)</em></span><input id="f-a${i}-para" class="${inv(`f-a${i}-para`)}${erroAro(a, a.para) ? ' is-invalid' : ''}" type="text" inputmode="numeric" maxlength="4" autocomplete="off" data-bind="aneis.${i}.para" value="${a.para ?? ''}"></label>` : ''}
+        ${a.w === 'Fem.' ? `<div class="chips"><label class="chip-check"><input type="checkbox" id="f-a${i}-pedra" data-change="pedra" data-i="${i}"${a.pedra ? ' checked' : ''}><span class="box">✓</span>Com pedra</label></div>` : ''}
       </div>
       <div class="aro-msg" id="f-a${i}-aro-msg" role="alert">${msgsAro(a, has('troca_aro')).map(esc).join('<br>')}</div>
-      <span class="hint">Aros de ${faixaAro(a)[0]} a ${faixaAro(a)[1]}${a.w === 'Fem.' && a.pedra ? ' (com pedra)' : ''}.</span>
-      ${a.w === 'Fem.' ? `<div class="chips"><label class="chip-check"><input type="checkbox" id="f-a${i}-pedra" data-change="pedra" data-i="${i}"${a.pedra ? ' checked' : ''}><span class="box">✓</span>Com pedra</label></div>` : ''}
       ${f.modeloPorAlianca ? `<div class="grid2">
         <label class="field" for="f-a${i}-modelo"><span>Modelo atual</span>${selectModelo(`f-a${i}-modelo`, `aneis.${i}.modelo`, a.modelo, inv(`f-a${i}-modelo`))}</label>
         ${has('troca_modelo') ? `<label class="field" for="f-a${i}-modelo-novo"><span>Modelo novo</span>${selectModelo(`f-a${i}-modelo-novo`, `aneis.${i}.modeloNovo`, a.modeloNovo, inv(`f-a${i}-modelo-novo`))}</label>` : ''}
       </div>` : ''}
       ${erroPedra(f, a) ? `<div class="aro-msg" role="alert">${esc(erroPedra(f, a))}</div>` : ''}
-      ${temGrav(f) ? `<div class="gravs">
-        <span class="sub-label" id="lbl-g${i}">Onde gravar</span>
-        <div class="chips" role="group" aria-labelledby="lbl-g${i}">${['Interna', 'Externa'].map((loc) => `<label class="chip-check"><input type="checkbox" id="f-a${i}-g-${loc}" data-change="grav-local" data-i="${i}" value="${loc}"${a.gravs.some((g) => g.local === loc) ? ' checked' : ''}><span class="box">✓</span>${loc}</label>`).join('')}</div>
+      ${temGrav(f) ? `<div class="al-grav">
+        <div class="row1"><span class="sub-label" id="lbl-g${i}">Gravação</span>
+          <div class="chips" role="group" aria-labelledby="lbl-g${i}">${['Interna', 'Externa'].map((loc) => `<label class="chip-check"><input type="checkbox" id="f-a${i}-g-${loc}" data-change="grav-local" data-i="${i}" value="${loc}"${a.gravs.some((g) => g.local === loc) ? ' checked' : ''}><span class="box">✓</span>${loc}</label>`).join('')}</div></div>
         ${a.gravs.map((g) => gravFormHTML(i, g)).join('') || '<span class="hint">Marque interna, externa ou as duas.</span>'}
       </div>` : ''}
-    </div>`;
+    </section>`;
   }
   function formHTML() {
     const f = ui.form;
     const has = (k) => f.tipos.includes(k);
-    const voltar = ui.editLote ? `<button class="link back" data-act="troca" data-cod="${f.codigo}" id="f-voltar">← ${f.codigo}</button>` : '<button class="link back" data-act="go-aberto" id="f-voltar">← Pacote aberto</button>';
+    const voltar = ui.editLote ? `<button class="link back" data-act="troca" data-cod="${f.codigo}" id="f-voltar">← ${f.codigo}</button>` : '<button class="link back" data-act="go-aberto" id="f-voltar">← Início</button>';
     const jaImpressa = ui.editId && f.impressaVersao === f.versao;
     const enviando = f.aneis.some((a) => a.gravs.some((g) => (g.anexos || []).some((x) => x.enviando)));
+    const travado = enviando || ui.ocupado;
     const erros = ui.errors.length ? `<div class="errors" role="alert" id="erros"><strong>Falta pouco para salvar:</strong><ul>${ui.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '';
     return `<section class="page">
       ${voltar}
-      <div class="page-head"><div><h1>${ui.editId ? `Editar troca <span class="mono" style="font-size:18px;color:var(--muted)">${f.codigo}</span>` : 'Nova troca'}</h1>
-        <span class="muted">${ui.editId ? (jaImpressa ? 'Esta troca já foi impressa. Se você mudar algo, imprima só ela de novo e troque o papel na aliança.' : 'Ainda não foi impressa. Pode mudar à vontade.') : 'Ao salvar, a troca ganha o código e já pode ser impressa.'}</span></div></div>
+      <div class="page-head"><div><h1>${ui.editId ? `Editar troca ${codHTML(f.codigo)}` : 'Nova troca'}</h1>
+        <span class="muted">${ui.editId ? (jaImpressa ? 'Esta troca já foi impressa. Se você mudar algo, imprima só ela de novo e troque o papel na aliança.' : 'Ainda não foi impressa. Pode mudar à vontade.') : 'Ao salvar, a troca ganha o número e já pode ser impressa.'}</span></div></div>
       ${erros}
-      <form class="form" data-form="troca" novalidate>
-        <fieldset class="card"><legend>Cliente</legend>
-          <label class="field" for="f-ref"><span>Referência</span>
-            <input id="f-ref" class="${inv('f-ref')}" data-bind="ref" maxlength="60" value="${esc(f.ref)}" placeholder="Nome do cliente ou nº do pedido" autocomplete="off">
-            <em class="hint">Sai no canhoto para você saber de quem é a troca.</em></label>
-        </fieldset>
-        <fieldset class="card"><legend>Peça e o que precisa ser feito</legend>
-          <div class="field"><span id="lbl-peca">Peça</span>
-            <div class="seg" role="radiogroup" aria-labelledby="lbl-peca">
-              <label><input type="radio" name="peca" id="f-peca-par" value="Par" data-change="peca"${f.peca === 'Par' ? ' checked' : ''}>Par</label>
-              <label><input type="radio" name="peca" id="f-peca-av" value="Avulsa" data-change="peca"${f.peca === 'Avulsa' ? ' checked' : ''}>Avulsa</label>
-            </div></div>
-          <div class="field"><span id="lbl-tipos">O que precisa ser feito</span>
-            <div class="chips${ui.invalid.has('f-tipos') ? ' is-invalid' : ''}" role="group" aria-labelledby="lbl-tipos" style="border-radius:10px">${ORDEM.map((k) => `<label class="chip-check"><input type="checkbox" id="f-tipo-${k}" value="${k}" data-change="tipo"${has(k) ? ' checked' : ''}><span class="box">✓</span>${TIPOS[k]}</label>`).join('')}</div>
-            <em class="hint">Marque tudo o que vale para esta troca.</em></div>
-        </fieldset>
-        <fieldset class="card"><legend>Modelo</legend>
-          ${f.modeloPorAlianca ? '<span class="hint">O modelo de cada aliança é escolhido abaixo, em “Alianças do par”.</span>' : `<div class="grid2">
-            <label class="field" for="f-modelo"><span>Modelo atual</span>${selectModelo('f-modelo', 'modelo', f.modelo, inv('f-modelo'))}</label>
-            ${has('troca_modelo') ? `<label class="field" for="f-modelo-novo"><span>Modelo novo</span>${selectModelo('f-modelo-novo', 'modeloNovo', f.modeloNovo, inv('f-modelo-novo'))}</label>` : ''}
-          </div>`}
-          ${f.aneis.length > 1 ? `<div class="chips"><label class="chip-check"><input type="checkbox" id="f-modelo-por-alianca" data-change="modelo-por-alianca"${f.modeloPorAlianca ? ' checked' : ''}><span class="box">✓</span>Cada aliança tem um modelo diferente</label></div>` : ''}
-        </fieldset>
-        <fieldset class="card"><legend>${f.aneis.length > 1 ? 'Alianças do par' : 'Aliança'}</legend>
-          ${f.aneis.map((a, i) => anelFormHTML(a, i, f)).join('')}
-        </fieldset>
-        ${has('defeito') ? `<fieldset class="card"><legend>Defeito</legend><label class="field" for="f-defeito"><span>O que está com defeito</span><textarea id="f-defeito" class="${inv('f-defeito')}" data-bind="defeito" rows="2" maxlength="300" placeholder="Descreva o que você viu na peça">${esc(f.defeito)}</textarea></label></fieldset>` : ''}
-        <fieldset class="card"><legend>Observação</legend><label class="field" for="f-obs"><span>Observação <em>(opcional)</em></span><textarea id="f-obs" data-bind="obs" rows="2" maxlength="300" placeholder="Algo que a Medieval precisa saber">${esc(f.obs)}</textarea></label></fieldset>
-        <section class="card preview"><div class="preview-head"><h2>Prévia do canhoto</h2><span class="muted">Assim esta troca vai sair no papel. Atualiza enquanto você preenche.</span></div><div class="fit" id="preview"></div></section>
-        <div class="form-actions"><button type="button" class="btn ghost" data-act="${ui.editLote ? 'troca' : 'go-aberto'}" data-cod="${f.codigo || ''}" id="f-cancelar">Cancelar</button><button type="submit" class="btn accent" id="f-salvar"${enviando || ui.ocupado ? ' disabled' : ''}>${enviando ? 'Enviando anexo…' : 'Salvar troca'}</button></div>
-      </form>
+      <div class="form-wrap">
+        <form class="form" data-form="troca" novalidate>
+          <section class="card blk">
+            <div class="lay-top">
+              <label class="field" for="f-ref"><span class="blk-t"><i>1</i><b>De quem é</b></span>
+                <input id="f-ref" class="${inv('f-ref')}" data-bind="ref" maxlength="60" value="${esc(f.ref)}" placeholder="Nome do cliente ou nº do pedido" autocomplete="off">
+                <em class="hint">Sai no canhoto para você saber de quem é a troca.</em></label>
+              <div class="field"><span class="blk-t" id="lbl-tipos"><i>2</i><b>O que precisa ser feito</b><em>marque tudo que vale</em></span>
+                <div class="chips${ui.invalid.has('f-tipos') ? ' is-invalid' : ''}" role="group" aria-labelledby="lbl-tipos">${ORDEM.map((k) => `<label class="chip-check"><input type="checkbox" id="f-tipo-${k}" value="${k}" data-change="tipo"${has(k) ? ' checked' : ''}><span class="box">✓</span>${TIPOS[k]}</label>`).join('')}</div></div>
+            </div>
+            ${has('defeito') ? `<label class="field" for="f-defeito"><span>Qual é o defeito?</span><textarea id="f-defeito" class="${inv('f-defeito')}" data-bind="defeito" rows="2" maxlength="300" placeholder="Descreva o que você viu na peça">${esc(f.defeito)}</textarea></label>` : ''}
+            <div class="lay-peca">
+              <div class="field"><span id="lbl-peca">Peça</span>
+                <div class="seg" role="radiogroup" aria-labelledby="lbl-peca">
+                  <label><input type="radio" name="peca" id="f-peca-par" value="Par" data-change="peca"${f.peca === 'Par' ? ' checked' : ''}>Par</label>
+                  <label><input type="radio" name="peca" id="f-peca-av" value="Avulsa" data-change="peca"${f.peca === 'Avulsa' ? ' checked' : ''}>Avulsa</label>
+                </div></div>
+              ${f.modeloPorAlianca ? '<span class="hint fld" style="align-self:center">O modelo de cada aliança é escolhido abaixo, na coluna dela.</span>' : `
+              <label class="field fld" for="f-modelo"><span>Modelo atual</span>${selectModelo('f-modelo', 'modelo', f.modelo, inv('f-modelo'))}</label>
+              ${has('troca_modelo') ? `<label class="field fld" for="f-modelo-novo"><span>Trocar para</span>${selectModelo('f-modelo-novo', 'modeloNovo', f.modeloNovo, inv('f-modelo-novo'))}</label>` : ''}`}
+            </div>
+            ${f.aneis.length > 1 ? `<div class="chips"><label class="chip-check"><input type="checkbox" id="f-modelo-por-alianca" data-change="modelo-por-alianca"${f.modeloPorAlianca ? ' checked' : ''}><span class="box">✓</span>Cada aliança tem um modelo diferente</label></div>` : ''}
+          </section>
+          <div class="sec-t"><i>3</i><h2>${f.aneis.length > 1 ? 'As alianças' : 'A aliança'}</h2><em>aro de ${ARO_MIN} a ${ARO_MAX} · com pedra, até ${ARO_MAX_PEDRA}${temGrav(f) ? ' · gravação com o texto exato' : ''}</em></div>
+          <div class="aliancas">${f.aneis.map((a, i) => anelFormHTML(a, i, f)).join('')}</div>
+          <section class="card blk"><label class="field" for="f-obs"><span class="blk-t"><i>4</i><b>Observação</b><em>opcional</em></span><textarea id="f-obs" data-bind="obs" rows="2" maxlength="300" placeholder="Algo que a Medieval precisa saber">${esc(f.obs)}</textarea></label></section>
+          <div class="form-actions"><span class="hint">${enviando ? 'Enviando anexo…' : 'Você pode imprimir logo depois.'}</span>
+            <button type="button" class="btn ghost" data-act="${ui.editLote ? 'troca' : 'go-aberto'}" data-cod="${f.codigo || ''}" id="f-cancelar">Cancelar</button>
+            <button type="submit" class="btn" id="f-salvar"${travado ? ' disabled' : ''}>Salvar</button>
+            <button type="submit" class="btn primary" data-depois="imprimir" id="f-salvar-imprimir"${travado ? ' disabled' : ''}>Salvar e imprimir</button></div>
+        </form>
+        <aside class="preview"><div class="preview-head"><h2>Prévia do canhoto</h2><span class="hint">atualiza enquanto você preenche · saem 2 vias iguais</span></div><div class="fit" id="preview"></div></aside>
+      </div>
     </section>`;
   }
 
   function barraHTML(itens) {
     const n = itens.length || 1;
-    const c = { enviada: 0, recebida: 0, devolvida: 0 };
-    itens.forEach((t) => { const st = t.status === 'concluida' ? 'devolvida' : t.status; if (st in c) c[st] += 1; });
-    const ordem = ['devolvida', 'recebida', 'enviada'];
-    const bar = ordem.filter((s) => c[s]).map((s) => `<span class="${ST[s].k}" style="width:${(c[s] / n) * 100}%"></span>`).join('');
-    const leg = ordem.filter((s) => c[s]).map((s) => `<span><i class="${ST[s].k}"></i>${c[s]} ${ST[s].t.toLowerCase()}${c[s] > 1 ? 's' : ''}</span>`).join('');
-    return `<div class="bar" aria-hidden="true">${bar}</div><div class="legend">${leg}</div>`;
+    const ok = itens.filter((t) => pronta(t.status)).length;
+    return `<span class="prog"><span class="bar" aria-hidden="true"><i style="width:${(ok / n) * 100}%"></i></span>${ok} de ${itens.length} prontas</span>`;
   }
   function pacotesHTML() {
     return `<section class="page">
       <div class="page-head"><div><h1>Pacotes enviados</h1><span class="muted">Acompanhe cada troca depois que o pacote saiu.</span></div></div>
       <form class="search" data-form="buscar" role="search">
-        <input id="busca" value="${esc(ui.busca)}" placeholder="Código (ex.: TR-0041-02) ou link do QR" aria-label="Buscar por código" autocomplete="off">
+        <input id="busca" value="${esc(ui.busca)}" placeholder="Número: 42 ou 42-2" aria-label="Buscar pelo número do pacote ou da troca" inputmode="decimal" autocomplete="off">
         <button class="btn" type="submit" id="btn-buscar">Buscar</button>
         <button class="btn" type="button" data-act="camera" id="btn-camera" title="Abre a câmera para ler o QR do canhoto">Ler QR com a câmera</button>
       </form>
       ${ui.buscaMsg ? `<div class="flash warn" role="status"><div>${esc(ui.buscaMsg)}</div></div>` : ''}
-      ${db.lotes.length ? `<div class="list">${db.lotes.map((l) => `<button class="card lote-card" data-act="lote" data-cod="${l.codigo}" id="lote-${l.codigo}">
-          <div class="lc-top"><span class="mono">${l.codigo}</span>${pill(loteStatus(l))}</div>
-          <div class="lc-meta">${db.equipe ? `${esc(nomeCliente(l.clienteId))} · ` : ''}Fechado em ${l.fechado} · ${plural(l.itens.length, 'troca', 'trocas')} · ${plural(totalAl(l.itens), 'aliança', 'alianças')}</div>
-          ${barraHTML(l.itens)}
-        </button>`).join('')}</div>` : '<div class="card empty"><strong>Nenhum pacote enviado ainda</strong>Quando você fechar um pacote, ele aparece aqui.</div>'}
+      ${db.lotes.length ? `<div class="list">${db.lotes.map((l) => `<button class="lote-card" data-act="lote" data-cod="${l.codigo}" id="lote-${l.codigo}">
+          ${codHTML(l.codigo)}
+          <span class="lc-meta">${db.equipe ? `${esc(nomeCliente(l.clienteId))} · ` : ''}Fechado em ${l.fechado} · ${plural(l.itens.length, 'troca', 'trocas')} · ${plural(totalAl(l.itens), 'aliança', 'alianças')}</span>
+          ${pill(loteStatus(l))}
+          <span class="lc-go" aria-hidden="true">›</span>
+        </button>`).join('')}</div>` : '<div class="list empty"><strong>Nenhum pacote enviado ainda</strong>Quando você fechar um pacote, ele aparece aqui.</div>'}
     </section>`;
   }
 
@@ -574,13 +600,13 @@
     return `<section class="page">
       <button class="link back" data-act="go-pacotes" id="p-voltar">← Pacotes enviados</button>
       <div class="page-head">
-        <div><h1 class="mono">${l.codigo}</h1><span class="muted">Fechado em ${l.fechado} · ${plural(l.itens.length, 'troca', 'trocas')} · ${plural(totalAl(l.itens), 'aliança', 'alianças')}</span></div>
+        <div><h1>Pacote ${codHTML(l.codigo)}</h1><span class="muted">Fechado em ${l.fechado} · ${plural(l.itens.length, 'troca', 'trocas')} · ${plural(totalAl(l.itens), 'aliança', 'alianças')}</span></div>
         ${pill(loteStatus(l))}
       </div>
       <div class="actions"><button class="btn" data-act="imprimir-pacote" data-cod="${l.codigo}" id="p-imprimir">Imprimir pacote</button><span class="hint">Para imprimir ou alterar uma troca só, abra a troca.</span></div>
-      <div class="card" style="display:grid;gap:8px">${barraHTML(l.itens)}
+      <div class="card" style="display:grid;gap:8px"><div>${barraHTML(l.itens)}</div>
         <div class="rows">${l.itens.map((t) => `<button class="row-btn" data-act="troca" data-cod="${t.codigo}" id="t-${t.codigo}">
-          <span class="mono">${t.codigo}</span>
+          ${codHTML(t.codigo)}
           <span class="rb-main"><span>${esc(t.ref)}</span><span>${esc(t.peca)} · ${ordenar(t.tipos).map((k) => TIPOS[k]).join(', ')}</span></span>
           <span class="rb-pills">${pill(ST[t.status] || ST.enviada)}${precisaImprimir(t) && t.status === 'enviada' ? pill(impressao(t)) : ''}</span>
         </button>`).join('')}</div>
@@ -606,7 +632,7 @@
     const podeEditar = t.status === 'enviada' && !!db.cliente;
     return `<section class="page">
       <button class="link back" data-act="lote" data-cod="${l.codigo}" id="tr-voltar">← Pacote ${l.codigo}</button>
-      <div class="page-head"><div><h1 class="mono">${t.codigo}</h1><span class="muted">${esc(t.ref)}</span></div>${pill(ST[t.status] || ST.enviada)}</div>
+      <div class="page-head"><div><h1>Troca ${codHTML(t.codigo)}</h1><span class="muted">${esc(t.ref)}</span></div>${pill(ST[t.status] || ST.enviada)}</div>
       <div class="actions">
         <button class="btn${precisaImprimir(t) ? ' accent' : ''}" data-act="imprimir-troca" data-cod="${t.codigo}" id="tr-imprimir">Imprimir esta troca</button>
         ${podeEditar ? `<button class="btn ghost" data-act="editar" data-cod="${t.codigo}" id="tr-editar">Alterar</button><span class="hint">Dá para alterar enquanto a Medieval não receber esta troca.</span>` : ''}
@@ -635,10 +661,10 @@
     if (p.tipo === 'troca') {
       const t = itens[0];
       if (!t) return abertoHTML();
-      const voltar = p.origem === 'aberto' ? '<button class="link back print-hide" data-act="go-aberto" id="i-voltar">← Pacote aberto</button>' : `<button class="link back print-hide" data-act="troca" data-cod="${t.codigo}" id="i-voltar">← ${t.codigo}</button>`;
+      const voltar = p.origem === 'aberto' ? '<button class="link back print-hide" data-act="go-aberto" id="i-voltar">← Início</button>' : `<button class="link back print-hide" data-act="troca" data-cod="${t.codigo}" id="i-voltar">← ${t.codigo}</button>`;
       return `<section class="page">
         ${voltar}
-        <div class="page-head print-hide"><div><h1>Imprimir <span class="mono">${t.codigo}</span></h1><span class="muted">${esc(t.ref)} · a tira sai no topo de uma folha A4</span></div>
+        <div class="page-head print-hide"><div><h1>Imprimir ${codHTML(t.codigo)}</h1><span class="muted">${esc(t.ref)} · a tira sai no topo de uma folha A4</span></div>
           <button class="btn accent" data-act="imprimir-ja" id="i-imprimir">Imprimir</button></div>
         <div class="sheets">${pFolhas({ itens: [t], lote: null, titulo: `Troca ${t.codigo}`, nome })}</div>
       </section>`;
@@ -650,7 +676,7 @@
     return `<section class="page">
       <button class="link back print-hide" data-act="lote" data-cod="${l.codigo}" id="i-voltar">← Pacote ${l.codigo}</button>
       ${ui.recemFechado ? `<div class="flash print-hide" role="status"><div><b>Pacote ${l.codigo} fechado.</b> Imprima a folha de resumo para ir dentro do pacote${pend ? ` e os ${plural(pend, 'canhoto que ainda falta', 'canhotos que ainda faltam')}` : ''}. Corte nas linhas tracejadas e grampeie cada tira na sua aliança.</div></div>` : ''}
-      <div class="page-head print-hide"><div><h1>Imprimir pacote <span class="mono">${l.codigo}</span></h1><span class="muted">Folha de resumo + canhotos · tiras de 6 cm</span></div>
+      <div class="page-head print-hide"><div><h1>Imprimir pacote ${codHTML(l.codigo)}</h1><span class="muted">Folha de resumo + canhotos · tiras de 6 cm</span></div>
         <button class="btn accent" data-act="imprimir-ja" id="i-imprimir">Imprimir</button></div>
       <div class="field print-hide"><span id="lbl-filtro">Canhotos que entram</span>
         <div class="seg" role="radiogroup" aria-labelledby="lbl-filtro">
@@ -674,6 +700,7 @@
     else if (ui.view === 'pacote') corpo = pacoteHTML();
     else if (ui.view === 'troca') corpo = trocaHTML();
     else if (ui.view === 'imprimir') corpo = imprimirHTML();
+    document.body.classList.toggle('wide', ui.view === 'form');
     app.innerHTML = headerHTML() + `<main class="main wrap gutter" id="main">${flashHTML()}${corpo}</main>` + footerHTML() + modalHTML();
     if (ui.view === 'form') atualizarPrevia();
     encaixar();
@@ -702,7 +729,7 @@
     const t = { ...ui.form };
     if (!t.codigo) t.codigo = `${db.draft.lote?.codigo || 'TR-····'}-${pad2((db.draft.lote?.seq || 0) + 1)}`;
     if (ui.editId && dadosMudaram(ui.original, ui.form) && ui.form.impressaVersao === ui.form.versao) t.versao = ui.form.versao + 1;
-    el.innerHTML = `<div class="paper strip-wrap">${pStrip(t)}</div>`;
+    el.innerHTML = `<div class="paper strip-wrap"><div class="strip">${pVia(t, 1)}</div></div>`;
     encaixar();
   }
   function erroFlash(e) {
@@ -778,7 +805,7 @@
   const dadosDe = (t) => JSON.stringify(paraDb(t));
   const dadosMudaram = (a, b) => !!a && dadosDe(normalizar(a)) !== dadosDe(normalizar(b));
 
-  async function salvarTroca() {
+  async function salvarTroca(imprimir) {
     const { e, bad } = validar(ui.form);
     ui.errors = e; ui.invalid = bad;
     if (e.length) { render(); document.getElementById('erros')?.scrollIntoView({ block: 'center' }); return; }
@@ -797,7 +824,8 @@
         const msg = !mudou ? 'Nada mudou nesta troca.'
           : (subiu ? `<b>Troca ${data.codigo} alterada.</b> Imprima de novo o canhoto desta troca e troque o papel na aliança. <button class="link" data-act="imprimir-troca" data-cod="${data.codigo}">Imprimir agora</button>` : `<b>Troca ${data.codigo} salva.</b>`);
         const extra = { form: null, original: null, editId: null, errors: [], invalid: new Set(), ocupado: false, flash: { html: msg, warn: subiu } };
-        if (ui.editLote) ir('troca', { ...extra, troca: data.codigo, editLote: null }); else ir('aberto', { ...extra, editLote: null });
+        if (imprimir) ir('imprimir', { ...extra, flash: mudou ? { html: `<b>Troca ${data.codigo} salva.</b>` } : null, editLote: null, print: { tipo: 'troca', troca: data.codigo, origem: ui.editLote ? 'lote' : 'aberto' } });
+        else if (ui.editLote) ir('troca', { ...extra, troca: data.codigo, editLote: null }); else ir('aberto', { ...extra, editLote: null });
         return;
       }
       let lote = db.draft.lote;
@@ -810,6 +838,7 @@
       if (error) throw error;
       ui.uploads = [];
       await recarregar();
+      if (imprimir) { ir('imprimir', { form: null, original: null, editId: null, errors: [], invalid: new Set(), ocupado: false, flash: { html: `<b>Troca ${data.codigo} salva.</b> Imprima e grampeie a tira na aliança.` }, print: { tipo: 'troca', troca: data.codigo, origem: 'aberto' } }); return; }
       ir('aberto', { form: null, original: null, editId: null, errors: [], invalid: new Set(), ocupado: false,
         flash: { html: `<b>Troca ${data.codigo} salva.</b> Já dá para imprimir o canhoto dela. <button class="link" data-act="imprimir-troca" data-cod="${data.codigo}" id="fl-imprimir">Imprimir agora</button>` } });
     } catch (err) {
@@ -866,15 +895,20 @@
   }
   function buscar(q) {
     ui.busca = q;
-    const m = String(q).toUpperCase().match(/TR-\d{4,}(-\d{2,})?/);
-    if (!m) { ui.buscaMsg = 'Digite um código como TR-0041 ou TR-0041-02, ou cole o link do QR.'; render(); return; }
-    const cod = m[0];
-    if (m[1]) {
+    const c = lerCodigo(q);
+    if (!c) { ui.buscaMsg = 'Digite o número do pacote (ex.: 42) ou da troca (ex.: 42-2), ou leia o QR do canhoto.'; render(); return; }
+    const pac = codPacote(c.pac);
+    if (c.n != null) {
+      const cod = `${pac}-${pad2(c.n)}`;
       const { t, lote } = acharTroca(cod);
       if (t && lote) { ir('troca', { troca: cod, busca: '' }); return; }
-      if (t) { ir('aberto', { busca: '', flash: { html: `<b>${cod}</b> está no pacote aberto.` } }); return; }
-    } else if (db.lotes.some((l) => l.codigo === cod)) { ir('pacote', { lote: cod, busca: '' }); return; }
-    ui.buscaMsg = m[1] ? `Nenhuma troca com o código ${cod}.` : `Nenhum pacote com o código ${cod}.`;
+      if (t) { ir('aberto', { busca: '', flash: { html: `<b>${cod}</b> está no pacote atual.` } }); return; }
+      ui.buscaMsg = `Nenhuma troca com o número ${cod}.`;
+    } else {
+      if (db.lotes.some((l) => l.codigo === pac)) { ir('pacote', { lote: pac, busca: '' }); return; }
+      if (db.draft.lote?.codigo === pac) { ir('aberto', { busca: '', flash: { html: `<b>${pac}</b> é o pacote atual, ainda não enviado.` } }); return; }
+      ui.buscaMsg = `Nenhum pacote com o número ${pac}.`;
+    }
     render();
   }
   // Link do QR: #/t/TR-0042-03 (troca) ou #/p/TR-0042 (pacote)
@@ -1010,7 +1044,7 @@
       if (db.user) ir(inicio(), { flash: { html: '<b>Senha trocada.</b>' } });
       else await entrar();
     }
-    else if (f.dataset.form === 'troca') salvarTroca();
+    else if (f.dataset.form === 'troca') salvarTroca(ev.submitter?.dataset.depois === 'imprimir');
     else if (f.dataset.form === 'buscar') buscar(document.getElementById('busca').value);
   });
 
